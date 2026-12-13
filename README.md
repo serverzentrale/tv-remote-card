@@ -15,7 +15,8 @@ Eine Fernbedienung für Home Assistant, gemacht fürs Handy: Steuerkreuz oder To
 - **Jetzt läuft** aus beliebig vielen Wiedergabediensten (z. B. YouTube, Jellyfin, Spotify): Cover, Titel, Fortschritt, Springen per Schieberegler, ±10 s, Play/Pause
 - **2× Tempo**, solange du das Bild, die ⏩-Taste oder das Touchpad gedrückt hältst, dazu ein Tempo-Knopf zum Durchschalten (1× → 1,25× → 1,5× → 2×)
 - **Soundbar ohne Fernseher**: Ist der Fernseher aus, steuern Lautstärke, Stumm, Play/Pause und Spulen ein Audiogerät, z. B. die Soundbar oder Spotify auf der Soundbar
-- **Ein/Aus**, auf Wunsch per Wake-on-LAN
+- **Ein/Aus**, auf Wunsch per Wake-on-LAN. Nach dem Einschalten ist die Karte sofort bedienbar, Tasten gehen auch dann raus, wenn Home Assistant den Fernseher noch als aus führt
+- **Fühlt sich an wie eine echte Fernbedienung**: Tasten lösen beim Loslassen aus, auf dem iPhone erscheint beim Halten keine Text-Lupe
 - **Tastenbelegungen** für Samsung, Android TV/Google TV, Apple TV und Roku
 - **Visueller Editor**: Entitäten, Apps und Wiedergabedienste per Klick einrichten
 
@@ -161,6 +162,14 @@ Samsung (Tizen): z. B. YouTube `111299001912`, Netflix `3201907018807`, Disney+ 
 | Tastatur, echtes langes Drücken, laufende App | bei Samsung zusätzlich [SamsungTV Smart](https://github.com/ollo69/ha-samsungtv-smart) (läuft ohne SmartThings lokal) |
 | Jetzt läuft | eine Integration, die Titel und Position liefert, z. B. YouTube on TV, Jellyfin, Plex oder Spotify |
 | 2× Tempo | eine Tempo-Entität, z. B. von YouTube on TV |
+
+### Samsung fragt bei jedem Einschalten nach der Erlaubnis?
+
+Wenn am Fernseher immer wieder „Für die Verbindung Ihres Geräts mit TV ist Ihre Genehmigung erforderlich“ für *HomeAssistant* oder *[Home Assistant] …* erscheint, steht die Zugriffsbenachrichtigung auf „Immer“. Stell sie um:
+
+**Einstellungen → Alle Einstellungen → Verbindung → Externe Geräteverwaltung → Geräteverbindungs-Manager → Zugriffsbenachrichtigung → Nur beim ersten Mal** (bei älteren Modellen unter *Allgemein* statt *Verbindung*).
+
+In der **Geräteliste** im selben Menü sollten die Home-Assistant-Einträge auf *Zulassen* stehen. Nicht auf *Verbieten* tippen – dann sperrt der Fernseher Home Assistant aus, bis der Eintrag gelöscht wird.
 
 ## Lizenz
 

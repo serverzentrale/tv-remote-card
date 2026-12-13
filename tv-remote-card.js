@@ -29,7 +29,7 @@
  *                    match_source: nur aktiv, wenn das Attribut source so heißt (z. B. Spotify auf der Soundbar)
  *                    volume_step:  Lautstärke-Schritt in Prozent (Standard: 1)
  */
-const TRC_VERSION = "2.1.1";
+const TRC_VERSION = "2.1.2";
 
 const TRC_PRESETS = {
   samsung: {
@@ -440,6 +440,11 @@ class TvRemoteCard extends HTMLElement {
     return !!s && TRC_ON.includes(s.state);
   }
 
+  // An – oder gerade über die Karte eingeschaltet (Home Assistant meldet das erst ein paar Sekunden später)
+  get _live() {
+    return this._on || Date.now() < (this._wakeUntil || 0);
+  }
+
   // SamsungTV Smart vorhanden → echtes Halten + Texteingabe + App-Erkennung
   get _smart() {
     return this._config.smart_entity || null;
@@ -578,6 +583,7 @@ class TvRemoteCard extends HTMLElement {
   <div class="toast" role="status" aria-live="polite"></div>
 </ha-card>`;
     this._bind();
+    this._bindTouch();
     this._bindModes();
     this._bindTouchpad();
     this._bindKeyboard();
@@ -591,17 +597,18 @@ class TvRemoteCard extends HTMLElement {
     const s = this._st;
     const a = (s && s.attributes) || {};
     const on = this._on;
+    const live = this._live;
     const unavail = !s || s.state === "unavailable" || s.state === "unknown";
-    card.classList.toggle("is-on", on);
-    card.classList.toggle("is-off", !on);
-    card.classList.toggle("is-unavail", unavail);
+    card.classList.toggle("is-on", live);
+    card.classList.toggle("is-off", !live);
+    card.classList.toggle("is-unavail", unavail && !live);
 
     this._text(".name", this._config.name || a.friendly_name || this._config.entity);
-    this._text(".st", on ? "An" : unavail ? "Offline" : "Aus");
+    this._text(".st", on ? "An" : live ? "Startet …" : unavail ? "Offline" : "Aus");
     this._text(".area", this._config.subtitle !== undefined ? String(this._config.subtitle) : this._area());
 
     // Fernseher aus, Audiogerät aktiv: Lautstärke und Wiedergabe laufen über das Audiogerät
-    const audio = on ? null : this._audioSt();
+    const audio = live ? null : this._audioSt();
     card.classList.toggle("audio-on", !!audio);
     this._text(".an", (this._config.audio && this._config.audio.name) || "Audio");
     let muted = false;
@@ -739,7 +746,7 @@ class TvRemoteCard extends HTMLElement {
   }
 
   _findNp() {
-    if (!this._on) return this._audioNp();
+    if (!this._live) return this._audioNp();
     const c = this._config;
     const reg = this._scan();
     const run = this._runningApp();
@@ -1162,11 +1169,6 @@ class TvRemoteCard extends HTMLElement {
         this._toast("Erst Text eingeben", "warn");
         return;
       }
-      if (!this._on) {
-        this._haptic("warning");
-        this._toast("Der Fernseher ist aus", "warn");
-        return;
-      }
       this._haptic("light");
       this._call("media_player", "play_media", {
         entity_id: this._smart,
@@ -1182,11 +1184,6 @@ class TvRemoteCard extends HTMLElement {
 
   // ---------- Langes Drücken
   _hold() {
-    if (!this._on) {
-      this._haptic("warning");
-      this._toast("Der Fernseher ist aus", "warn");
-      return false;
-    }
     this._haptic("medium");
     const c = this._config;
     const ms = Math.max(300, Math.min(5000, Number(c.hold_ms) || 1000));
@@ -1313,7 +1310,7 @@ class TvRemoteCard extends HTMLElement {
     if (!st.moved && Date.now() - st.t0 < 550) {
       this._haptic("light");
       this._tpRipple({ x: st.x, y: st.y });
-      this._tpKey("ok", st);
+      this._tpKey("ok");
     } else if (st.moved && st.steps === 0 && Math.hypot(tx, ty) >= 16) {
       this._tpStep(st, Math.abs(tx) > Math.abs(ty) ? (tx > 0 ? "right" : "left") : ty > 0 ? "down" : "up");
     }
@@ -1334,7 +1331,7 @@ class TvRemoteCard extends HTMLElement {
   _tpStep(st, dir, auto) {
     st.steps++;
     st.dir = dir;
-    if (!this._tpKey(dir, st)) return;
+    this._tpKey(dir);
     if (!auto) this._haptic("selection");
     const a = this._$(`.tp-arr.${dir}`);
     if (a) {
@@ -1344,17 +1341,8 @@ class TvRemoteCard extends HTMLElement {
     }
   }
 
-  _tpKey(name, st) {
-    if (!this._on) {
-      if (!st || !st.warned) {
-        if (st) st.warned = true;
-        this._haptic("warning");
-        this._toast("Der Fernseher ist aus", "warn");
-      }
-      return false;
-    }
+  _tpKey(name) {
     this._queue(this._key(name));
-    return true;
   }
 
   _tpDot(p) {
@@ -1393,6 +1381,8 @@ class TvRemoteCard extends HTMLElement {
   }
 
   // ---------- Tasten
+  // Tasten lösen über Pointer-Events aus: Wiederhol-Tasten beim Drücken, alle anderen beim Loslassen.
+  // So funktioniert alles auch dann, wenn iOS wegen _bindTouch() keinen Klick mehr schickt.
   _bind() {
     this.shadowRoot.querySelectorAll("[data-k],[data-act]").forEach((el) => {
       const rep = el.hasAttribute("data-repeat");
@@ -1403,6 +1393,8 @@ class TvRemoteCard extends HTMLElement {
         if (e.pointerType === "mouse" && e.button !== 0) return;
         clearTimeout(el._pt);
         el.classList.add("pressed");
+        el._down = true;
+        el._tap = !rep;
         if (hold) {
           el._held = false;
           clearTimeout(el._ht);
@@ -1411,6 +1403,7 @@ class TvRemoteCard extends HTMLElement {
               // Ohne 2×-Möglichkeit bleibt Halten ein normaler Tipp
               if (boost && !this._boost(true)) return;
               el._held = true;
+              el._tap = false;
               el.classList.add("held");
               if (!boost) this._hold();
             },
@@ -1437,22 +1430,52 @@ class TvRemoteCard extends HTMLElement {
           this._ri = setInterval(() => (++n > 50 ? this._stopRepeat() : this._press(el, true)), 150);
         }, 420);
       });
-      const up = () => {
+      const end = (e) => {
+        if (!el._down) return;
+        el._down = false;
+        el._last = performance.now();
         if (rep) this._stopRepeat();
         if (hold) clearTimeout(el._ht);
         if (boost && el._held) this._boost(false);
         el._pt = setTimeout(() => el.classList.remove("pressed", "held"), 110);
+        // Tipp zählt nur, wenn der Finger auf der Taste losgelassen wird (wie bei einer echten Taste)
+        const tap = el._tap && e.type === "pointerup" && this._inside(el, e);
+        el._tap = false;
+        if (tap) this._press(el, false);
       };
-      ["pointerup", "pointerleave", "pointercancel"].forEach((t) => el.addEventListener(t, up));
-      // Wiederhol-Tasten feuern schon bei pointerdown; per Tastatur (detail 0) zählt der Klick.
-      el.addEventListener("click", (e) => {
-        if (hold && el._held) {
-          el._held = false;
-          return;
-        }
-        if (!rep || e.detail === 0) this._press(el, false);
+      ["pointerup", "pointerleave", "pointercancel"].forEach((t) => el.addEventListener(t, end));
+      // Ein Klick ohne vorherige Zeiger-Geste kommt von der Tastatur oder einer Bedienungshilfe
+      el.addEventListener("click", () => {
+        if (performance.now() - (el._last || 0) < 800) return;
+        this._press(el, false);
       });
     });
+  }
+
+  _inside(el, e) {
+    const r = el.getBoundingClientRect();
+    const pad = 16;
+    return e.clientX >= r.left - pad && e.clientX <= r.right + pad && e.clientY >= r.top - pad && e.clientY <= r.bottom + pad;
+  }
+
+  // iOS zeigt bei „Tippen und dann halten“ oder Doppeltippen die Text-Lupe – auch über Flächen, die gar
+  // nicht auswählbar sind. Auf Tasten, Touchpad und Cover wird die Touch-Geste deshalb abgefangen;
+  // auf dem Rest der Karte nur bei einem zweiten schnellen Tipp, damit sich die Seite weiter scrollen lässt.
+  // Tastatur-Feld, Senden-Knopf, Moduswahl und Schieberegler bleiben unverändert.
+  _bindTouch() {
+    const card = this._$("ha-card");
+    this._tEnd = 0;
+    card.addEventListener(
+      "touchstart",
+      (e) => {
+        if (!e.cancelable) return;
+        const t = e.target instanceof Element ? e.target : e.target && e.target.parentElement;
+        if (!t || t.closest(".kb,input,form,.seg")) return;
+        if (t.closest("[data-k],[data-act],.tp,.pl-art") || performance.now() - this._tEnd < 450) e.preventDefault();
+      },
+      { passive: false }
+    );
+    card.addEventListener("touchend", () => (this._tEnd = performance.now()), { passive: true });
   }
 
   _stopRepeat() {
@@ -1466,7 +1489,7 @@ class TvRemoteCard extends HTMLElement {
     if (act === "power") return this._power();
     if (act === "app") return this._launch(this._config.apps[Number(el.dataset.i)], el);
     if (act === "np") return this._togglePlayer();
-    if (!this._on) {
+    if (!this._live) {
       // Fernseher aus: Lautstärke und Wiedergabe gehen ans Audiogerät, falls eines aktiv ist
       const audio = this._audioSt();
       const forAudio = k === "vol_up" || k === "vol_down" || ["mute", "playpause", "rw", "ff", "speed"].includes(act);
@@ -1475,13 +1498,9 @@ class TvRemoteCard extends HTMLElement {
         if (k) return this._audioVolume(k === "vol_up" ? 1 : -1);
         return this._media(act);
       }
-      this._stopRepeat();
-      if (!isRepeat) {
-        this._haptic("warning");
-        this._toast("Der Fernseher ist aus", "warn");
-      }
-      return;
     }
+    // Alles andere geht immer an den Fernseher – auch wenn Home Assistant ihn noch als aus führt.
+    // Nach dem Einschalten hinkt der Status ein paar Sekunden hinterher; ist er wirklich aus, passiert einfach nichts.
     if (!isRepeat) this._haptic("light");
     if (k) return this._sendKey(k);
     return this._media(act);
@@ -1490,7 +1509,7 @@ class TvRemoteCard extends HTMLElement {
   // Spulen, Stumm, Play/Pause und Tempo – je nachdem für Fernseher oder Audiogerät
   _media(act) {
     const np = this._np;
-    const audio = this._on ? null : this._audioSt();
+    const audio = this._live ? null : this._audioSt();
     if (act === "rw" || act === "ff") {
       const step = Number(this._config.seek_step) || 10;
       if (np && np.seekable) return this._seekBy(act === "rw" ? -step : step);
@@ -1589,8 +1608,9 @@ class TvRemoteCard extends HTMLElement {
 
   _power() {
     this._haptic("medium");
-    if (this._on) {
+    if (this._live) {
       this._pending = null;
+      this._wakeUntil = 0;
       this._call("media_player", "turn_off", { entity_id: this._config.entity });
       this._toast("Wird ausgeschaltet …");
     } else if (this._turnOn()) {
@@ -1612,6 +1632,11 @@ class TvRemoteCard extends HTMLElement {
       this._toast("Einschalten ist nicht eingerichtet", "err");
       return false;
     }
+    // Ab jetzt gilt der Fernseher als „startet“: Tasten gehen sofort an ihn, statt aufs „An“ zu warten
+    this._wakeUntil = Date.now() + 25000;
+    clearTimeout(this._wkt);
+    this._wkt = setTimeout(() => this._update(), 25100);
+    this._update();
     clearTimeout(this._wt);
     this._wt = setTimeout(() => {
       if (!this._on) this._toast("Keine Reaktion – lässt sich der Fernseher übers Netzwerk einschalten?", "warn");
