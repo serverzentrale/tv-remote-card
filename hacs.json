@@ -1,0 +1,6 @@
+{
+  "name": "TV Remote Card",
+  "filename": "tv-remote-card.js",
+  "render_readme": true,
+  "homeassistant": "2024.1.0"
+}
