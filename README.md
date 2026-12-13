@@ -8,6 +8,7 @@ Eine Fernbedienung für Home Assistant, gemacht fürs Handy: Steuerkreuz oder To
 
 ## Funktionen
 
+- **Lautstärke** in Einzelschritten; beim Halten wird es immer schneller (von 2 bis 8 Schritten pro Sekunde)
 - **Steuerkreuz** mit Dauerfeuer beim Halten, oder **Touchpad**: wischen = Pfeile, tippen = OK, halten = langes OK
 - **Tastatur**: Text vom Handy direkt in Eingabefelder am Fernseher schicken
 - **App-Schnellstart** – ist der Fernseher aus, wird er eingeschaltet und die App danach gestartet
@@ -73,7 +74,7 @@ Läuft der Fernseher, geht alles an ihn – die Soundbar hört dann ohnehin übe
 | `entity` | `media_player` des Audiogeräts, z. B. die Soundbar oder Spotify |
 | `name` | Anzeigename (Standard: Audio) |
 | `match_source` | nur aktiv, wenn das Attribut `source` so heißt – praktisch für Spotify, das nur zählen soll, wenn es auf der Soundbar läuft |
-| `volume_step` | Lautstärke-Schritt in Prozent (Standard: 2) |
+| `volume_step` | Lautstärke-Schritt in Prozent (Standard: 1) |
 
 Kann das Gerät nicht stumm schalten (wie Spotify), setzt die Karte die Lautstärke auf 0 und danach wieder auf den vorherigen Wert.
 

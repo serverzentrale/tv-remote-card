@@ -27,9 +27,9 @@
  *                  - entity:       media_player für Lautstärke, Stumm, Play/Pause
  *                    name:         Anzeigename (Standard: Audio)
  *                    match_source: nur aktiv, wenn das Attribut source so heißt (z. B. Spotify auf der Soundbar)
- *                    volume_step:  Lautstärke-Schritt in Prozent (Standard: 2)
+ *                    volume_step:  Lautstärke-Schritt in Prozent (Standard: 1)
  */
-const TRC_VERSION = "2.1.0";
+const TRC_VERSION = "2.1.1";
 
 const TRC_PRESETS = {
   samsung: {
@@ -88,7 +88,7 @@ const trcRate = (v) => `${String(Math.round(v * 100) / 100).replace(".", ",")}×
 const trcNorm = (s) => String(s ?? "").trim().toLowerCase();
 const trcActive = (st) => !!st && (st.state === "playing" || st.state === "paused" || st.state === "buffering");
 const trcRank = (st) => (st.state === "paused" ? 0 : 1);
-const TRC_NESTED_DEFAULTS = { "audio.volume_step": 2 };
+const TRC_NESTED_DEFAULTS = { "audio.volume_step": 1 };
 
 // Einzel-Optionen aus Version 1.x in Wiedergabedienste umwandeln
 const trcLegacySources = (c) => {
@@ -545,9 +545,9 @@ class TvRemoteCard extends HTMLElement {
     </div>
     <div class="mid">
       <div class="vol">
-        ${btn("vb", 'data-k="vol_down" data-repeat aria-label="Leiser"', "mdi:minus")}
+        ${btn("vb", 'data-k="vol_down" data-repeat="accel" aria-label="Leiser"', "mdi:minus")}
         <button class="vm mute" data-act="mute" aria-label="Stumm schalten"><b class="vol-n">${TRC_NBSP}</b><ha-icon icon="mdi:volume-off"></ha-icon></button>
-        ${btn("vb", 'data-k="vol_up" data-repeat aria-label="Lauter"', "mdi:plus")}
+        ${btn("vb", 'data-k="vol_up" data-repeat="accel" aria-label="Lauter"', "mdi:plus")}
       </div>
       <div class="media">
         ${btn("btn rw", 'data-act="rw" aria-label="Zurückspulen"', "mdi:rewind")}
@@ -1421,6 +1421,18 @@ class TvRemoteCard extends HTMLElement {
         this._stopRepeat();
         this._press(el, false);
         let n = 0;
+        if (el.dataset.repeat === "accel") {
+          // Lautstärke: erst ein Schritt pro halbe Sekunde, dann immer schneller bis einer pro Achtelsekunde
+          let wait = 500;
+          const tick = () => {
+            if (++n > 100) return this._stopRepeat();
+            this._press(el, true);
+            wait = Math.max(125, wait * 0.8);
+            this._rt = setTimeout(tick, wait);
+          };
+          this._rt = setTimeout(tick, wait);
+          return;
+        }
         this._rt = setTimeout(() => {
           this._ri = setInterval(() => (++n > 50 ? this._stopRepeat() : this._press(el, true)), 150);
         }, 420);
@@ -1527,15 +1539,26 @@ class TvRemoteCard extends HTMLElement {
     if (!st) return null;
     const feats = st.attributes.supported_features || 0;
     if (!(feats & 4)) return this._call("media_player", dir > 0 ? "volume_up" : "volume_down", { entity_id: st.entity_id });
-    const step = Math.max(1, Math.min(20, Number(this._config.audio.volume_step) || 2)) / 100;
+    const step = Math.max(1, Math.min(20, Number(this._config.audio.volume_step) || 1)) / 100;
     const cur = this._audioLevel(st) ?? 0;
     const target = Math.round(Math.max(0, Math.min(1, cur + dir * step)) * 100) / 100;
     this._av = { ent: st.entity_id, target, t: Date.now() };
     this._text(".vol-n", String(Math.round(target * 100)));
-    // Gesammelt senden, damit Halten nicht dutzende Aufrufe auslöst
-    clearTimeout(this._avt);
-    this._avt = setTimeout(() => this._call("media_player", "volume_set", { entity_id: st.entity_id, volume_level: target }), 250);
+    this._audioSend(st.entity_id);
     return null;
+  }
+
+  // Höchstens alle 300 ms senden (beim Halten hört man es mitlaufen), der letzte Wert kommt immer an
+  _audioSend(ent) {
+    const send = () => {
+      this._avt = null;
+      this._avLast = Date.now();
+      if (this._av) this._call("media_player", "volume_set", { entity_id: ent, volume_level: this._av.target });
+    };
+    if (this._avt) return;
+    const wait = 300 - (Date.now() - (this._avLast || 0));
+    if (wait <= 0) send();
+    else this._avt = setTimeout(send, wait);
   }
 
   _audioMute(st) {
@@ -1548,6 +1571,8 @@ class TvRemoteCard extends HTMLElement {
     if (cur > 0) this._unmuteTo = cur;
     this._av = { ent: st.entity_id, target, t: Date.now() };
     clearTimeout(this._avt);
+    this._avt = null;
+    this._avLast = Date.now();
     this._call("media_player", "volume_set", { entity_id: st.entity_id, volume_level: target });
     this._update();
     return null;
