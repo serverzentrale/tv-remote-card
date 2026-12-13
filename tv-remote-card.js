@@ -22,8 +22,14 @@
  *                    match_source: nur wenn das Attribut source so heißt (z. B. Spotify-Connect-Gerät)
  *                    app:          zugehörige App (Name aus apps oder App-ID)
  *                    speed_entity: select/number fürs Tempo (sonst automatisch vom selben Gerät)
+ *                    when_off:     auch anzeigen, wenn der Fernseher aus ist (z. B. Musik über die Soundbar)
+ *   audio:         Audiogerät für die Zeit, in der der Fernseher aus ist (z. B. Soundbar)
+ *                  - entity:       media_player für Lautstärke, Stumm, Play/Pause
+ *                    name:         Anzeigename (Standard: Audio)
+ *                    match_source: nur aktiv, wenn das Attribut source so heißt (z. B. Spotify auf der Soundbar)
+ *                    volume_step:  Lautstärke-Schritt in Prozent (Standard: 2)
  */
-const TRC_VERSION = "2.0.0";
+const TRC_VERSION = "2.1.0";
 
 const TRC_PRESETS = {
   samsung: {
@@ -80,6 +86,9 @@ const trcSpeedVal = (o) => {
 };
 const trcRate = (v) => `${String(Math.round(v * 100) / 100).replace(".", ",")}×`;
 const trcNorm = (s) => String(s ?? "").trim().toLowerCase();
+const trcActive = (st) => !!st && (st.state === "playing" || st.state === "paused" || st.state === "buffering");
+const trcRank = (st) => (st.state === "paused" ? 0 : 1);
+const TRC_NESTED_DEFAULTS = { "audio.volume_step": 2 };
 
 // Einzel-Optionen aus Version 1.x in Wiedergabedienste umwandeln
 const trcLegacySources = (c) => {
@@ -122,6 +131,9 @@ ha-icon{display:flex;pointer-events:none}
 .dot{width:7px;height:7px;border-radius:50%;background:#6b7080;transition:background .3s,box-shadow .3s}
 .is-on .dot{background:var(--grn);box-shadow:0 0 0 3px rgba(46,229,157,.18),0 0 10px var(--grn)}
 .is-unavail .dot{background:var(--amb)}
+.apill{display:none;color:#c9f6ff;--mdc-icon-size:14px;background:rgba(34,211,238,.14)}
+.audio-on .apill{display:inline-flex}
+.audio-on .area{display:none}
 
 .np{display:none;flex:1;min-width:0;align-items:center;gap:12px;text-align:left;touch-action:manipulation}
 .has-np .title{display:none}
@@ -181,8 +193,8 @@ ha-icon{display:flex;pointer-events:none}
 .seg-b.sel{color:#fff}
 .seg-b.sel ha-icon{color:var(--a2)}
 
-.ctrl{transition:opacity .35s,filter .35s}
-.is-off .ctrl{opacity:.42;filter:saturate(.35)}
+.pad,.mid,.chrow{transition:opacity .35s,filter .35s}
+.is-off .pad,.is-off .chrow,.is-off:not(.audio-on) .mid{opacity:.42;filter:saturate(.35)}
 
 .pad{position:relative;padding:46px 0;margin-bottom:12px}
 .ring{position:relative;width:min(300px,calc(100% - 76px));aspect-ratio:1/1;margin:0 auto;border-radius:50%;padding:2px;
@@ -475,7 +487,7 @@ class TvRemoteCard extends HTMLElement {
   <header class="head">
     <div class="title">
       <div class="name"></div>
-      <div class="sub"><span class="pill"><i class="dot"></i><span class="st">…</span></span><span class="area"></span></div>
+      <div class="sub"><span class="pill"><i class="dot"></i><span class="st">…</span></span><span class="pill apill"><ha-icon icon="mdi:speaker"></ha-icon><span class="an"></span></span><span class="area"></span></div>
     </div>
     <button class="np" data-act="np" aria-label="Jetzt läuft auf- oder zuklappen">
       <span class="np-art"><ha-icon icon="mdi:play-circle-outline"></ha-icon></span>
@@ -588,9 +600,21 @@ class TvRemoteCard extends HTMLElement {
     this._text(".st", on ? "An" : unavail ? "Offline" : "Aus");
     this._text(".area", this._config.subtitle !== undefined ? String(this._config.subtitle) : this._area());
 
-    const muted = on && !!a.is_volume_muted;
-    const vol = typeof a.volume_level === "number" ? Math.round(a.volume_level * 100) : null;
-    this._text(".vol-n", on && vol !== null ? String(vol) : TRC_NBSP);
+    // Fernseher aus, Audiogerät aktiv: Lautstärke und Wiedergabe laufen über das Audiogerät
+    const audio = on ? null : this._audioSt();
+    card.classList.toggle("audio-on", !!audio);
+    this._text(".an", (this._config.audio && this._config.audio.name) || "Audio");
+    let muted = false;
+    let vol = null;
+    if (on) {
+      muted = !!a.is_volume_muted;
+      if (typeof a.volume_level === "number") vol = Math.round(a.volume_level * 100);
+    } else if (audio) {
+      const lv = this._audioLevel(audio);
+      if (lv !== null) vol = Math.round(lv * 100);
+      muted = audio.attributes.is_volume_muted === true || lv === 0;
+    }
+    this._text(".vol-n", vol !== null ? String(vol) : TRC_NBSP);
     const m = this._$(".mute");
     if (m) m.classList.toggle("active", muted);
 
@@ -684,27 +708,47 @@ class TvRemoteCard extends HTMLElement {
     return a ? a.app_id : ref;
   }
 
-  _findNp() {
-    if (!this._on) return null;
+  // Aktivster Player eines Wiedergabedienstes (laufend vor pausiert, dann der zuletzt geänderte)
+  _pick(s, r) {
     const h = this._hass;
+    let best = null;
+    for (const id of r.ids) {
+      const st = h.states[id];
+      if (!trcActive(st)) continue;
+      if (s.match_name && trcNorm(st.attributes.friendly_name) !== trcNorm(s.match_name)) continue;
+      if (s.match_source && trcNorm(st.attributes.source) !== trcNorm(s.match_source)) continue;
+      if (!best || trcRank(st) > trcRank(best) || (trcRank(st) === trcRank(best) && st.last_updated > best.last_updated)) best = st;
+    }
+    return best;
+  }
+
+  // Fernseher aus: Dienste mit when_off, sonst das Audiogerät selbst
+  _audioNp() {
+    const audio = this._audioSt();
+    if (!audio) return null;
+    const c = this._config;
+    const reg = this._scan();
+    for (let i = 0; i < c.sources.length; i++) {
+      const s = c.sources[i];
+      if (!s.when_off) continue;
+      const best = this._pick(s, reg.src[i]);
+      if (best) return this._mkNp(best, s, null, reg.src[i].speed[best.entity_id] || null);
+    }
+    if (trcActive(audio) && audio.attributes.media_title) return this._mkNp(audio, { name: c.audio.name || "Audio" }, null, null);
+    return null;
+  }
+
+  _findNp() {
+    if (!this._on) return this._audioNp();
     const c = this._config;
     const reg = this._scan();
     const run = this._runningApp();
-    const active = (st) => st && (st.state === "playing" || st.state === "paused" || st.state === "buffering");
     // Pausiertes ignorieren, wenn am TV inzwischen eine andere App (oder TV/HDMI) im Vordergrund ist
     const front = (st, appId) => st.state !== "paused" || !run || !appId || run.id === appId;
-    const rank = (st) => (st.state === "paused" ? 0 : 1);
     const cands = [];
     c.sources.forEach((s, i) => {
       const r = reg.src[i];
-      let best = null;
-      for (const id of r.ids) {
-        const st = h.states[id];
-        if (!active(st)) continue;
-        if (s.match_name && trcNorm(st.attributes.friendly_name) !== trcNorm(s.match_name)) continue;
-        if (s.match_source && trcNorm(st.attributes.source) !== trcNorm(s.match_source)) continue;
-        if (!best || rank(st) > rank(best) || (rank(st) === rank(best) && st.last_updated > best.last_updated)) best = st;
-      }
+      const best = this._pick(s, r);
       if (!best) return;
       const appId = this._appIdFor(s.app);
       if (front(best, appId)) cands.push(this._mkNp(best, s, appId, r.speed[best.entity_id] || null));
@@ -1411,6 +1455,14 @@ class TvRemoteCard extends HTMLElement {
     if (act === "app") return this._launch(this._config.apps[Number(el.dataset.i)], el);
     if (act === "np") return this._togglePlayer();
     if (!this._on) {
+      // Fernseher aus: Lautstärke und Wiedergabe gehen ans Audiogerät, falls eines aktiv ist
+      const audio = this._audioSt();
+      const forAudio = k === "vol_up" || k === "vol_down" || ["mute", "playpause", "rw", "ff", "speed"].includes(act);
+      if (audio && forAudio) {
+        if (!isRepeat) this._haptic("light");
+        if (k) return this._audioVolume(k === "vol_up" ? 1 : -1);
+        return this._media(act);
+      }
       this._stopRepeat();
       if (!isRepeat) {
         this._haptic("warning");
@@ -1420,22 +1472,85 @@ class TvRemoteCard extends HTMLElement {
     }
     if (!isRepeat) this._haptic("light");
     if (k) return this._sendKey(k);
+    return this._media(act);
+  }
+
+  // Spulen, Stumm, Play/Pause und Tempo – je nachdem für Fernseher oder Audiogerät
+  _media(act) {
     const np = this._np;
+    const audio = this._on ? null : this._audioSt();
     if (act === "rw" || act === "ff") {
       const step = Number(this._config.seek_step) || 10;
       if (np && np.seekable) return this._seekBy(act === "rw" ? -step : step);
+      if (audio) {
+        const feats = audio.attributes.supported_features || 0;
+        const svc = act === "rw" ? "media_previous_track" : "media_next_track";
+        if (feats & (act === "rw" ? 16 : 32)) return this._call("media_player", svc, { entity_id: audio.entity_id });
+        return null;
+      }
       return this._sendKey(act === "rw" ? "rewind" : "forward");
     }
-    if (act === "mute")
+    if (act === "mute") {
+      if (audio) return this._audioMute(audio);
       return this._call("media_player", "volume_mute", {
         entity_id: this._config.entity,
         is_volume_muted: !this._st.attributes.is_volume_muted,
       });
+    }
     if (act === "playpause") {
-      const target = np && np.entity ? np.entity : this._config.entity;
+      const target = np && np.entity ? np.entity : audio ? audio.entity_id : this._config.entity;
       return this._call("media_player", "media_play_pause", { entity_id: target });
     }
     if (act === "speed") return this._cycleSpeed();
+    return null;
+  }
+
+  // ---------- Audiogerät (z. B. Soundbar), solange der Fernseher aus ist
+  _audioSt() {
+    const a = this._config.audio;
+    if (!a || !a.entity || !this._hass) return null;
+    const st = this._hass.states[a.entity];
+    if (!st || ["off", "unavailable", "unknown", "standby"].includes(st.state)) return null;
+    if (a.match_source && trcNorm(st.attributes.source) !== trcNorm(a.match_source)) return null;
+    return st;
+  }
+
+  // Lautstärke 0…1; kurz nach eigener Änderung gilt der gesendete Wert
+  _audioLevel(st) {
+    const av = this._av;
+    if (av && av.ent === st.entity_id && Date.now() - av.t < 4000) return av.target;
+    return typeof st.attributes.volume_level === "number" ? st.attributes.volume_level : null;
+  }
+
+  _audioVolume(dir) {
+    const st = this._audioSt();
+    if (!st) return null;
+    const feats = st.attributes.supported_features || 0;
+    if (!(feats & 4)) return this._call("media_player", dir > 0 ? "volume_up" : "volume_down", { entity_id: st.entity_id });
+    const step = Math.max(1, Math.min(20, Number(this._config.audio.volume_step) || 2)) / 100;
+    const cur = this._audioLevel(st) ?? 0;
+    const target = Math.round(Math.max(0, Math.min(1, cur + dir * step)) * 100) / 100;
+    this._av = { ent: st.entity_id, target, t: Date.now() };
+    this._text(".vol-n", String(Math.round(target * 100)));
+    // Gesammelt senden, damit Halten nicht dutzende Aufrufe auslöst
+    clearTimeout(this._avt);
+    this._avt = setTimeout(() => this._call("media_player", "volume_set", { entity_id: st.entity_id, volume_level: target }), 250);
+    return null;
+  }
+
+  _audioMute(st) {
+    const feats = st.attributes.supported_features || 0;
+    if (feats & 8) return this._call("media_player", "volume_mute", { entity_id: st.entity_id, is_volume_muted: !st.attributes.is_volume_muted });
+    if (!(feats & 4)) return null;
+    // Ohne Stummschaltung: auf 0 und danach zurück auf den vorherigen Wert
+    const cur = this._audioLevel(st) ?? 0;
+    const target = cur > 0 ? 0 : this._unmuteTo || 0.2;
+    if (cur > 0) this._unmuteTo = cur;
+    this._av = { ent: st.entity_id, target, t: Date.now() };
+    clearTimeout(this._avt);
+    this._call("media_player", "volume_set", { entity_id: st.entity_id, volume_level: target });
+    this._update();
+    return null;
   }
 
   _sendKey(name) {
@@ -1645,10 +1760,14 @@ class TvRemoteCardEditor extends HTMLElement {
     return v;
   }
 
+  _default(path) {
+    if (path.length === 1 && path[0] in TRC_DEFAULTS) return TRC_DEFAULTS[path[0]];
+    return TRC_NESTED_DEFAULTS[path.join(".")];
+  }
+
   _value(path) {
     const v = this._get(path);
-    if (v === undefined && path.length === 1 && path[0] in TRC_DEFAULTS) return TRC_DEFAULTS[path[0]];
-    return v;
+    return v === undefined ? this._default(path) : v;
   }
 
   _set(path, value) {
@@ -1659,9 +1778,11 @@ class TvRemoteCardEditor extends HTMLElement {
       obj = obj[path[i]];
     }
     const k = path[path.length - 1];
-    const isDefault = path.length === 1 && k in TRC_DEFAULTS && value === TRC_DEFAULTS[k];
-    if (value === undefined || value === null || value === "" || isDefault) delete obj[k];
+    const isDefault = this._default(path) !== undefined && value === this._default(path);
+    if (value === undefined || value === null || value === "" || value === false || isDefault) delete obj[k];
     else obj[k] = value;
+    // Leere Unterbereiche (z. B. audio: {}) ganz entfernen
+    if (path.length === 2 && typeof path[1] !== "number" && obj && !Array.isArray(obj) && !Object.keys(obj).length) delete cfg[path[0]];
     this._config = cfg;
     this._syncTitles();
     this._fire();
@@ -1738,9 +1859,25 @@ class TvRemoteCardEditor extends HTMLElement {
         this._field(g2, ["sources", i, "match_source"], { text: {} }, "Nur bei Quelle");
         this._field(box, ["sources", i, "app"], () => this._appSelector(), "Gehört zur App (optional)");
         this._field(box, ["sources", i, "speed_entity"], TRC_SPEED_SELECTOR, "Tempo-Entität (optional, sonst automatisch)");
+        this._field(box, ["sources", i, "when_off"], { boolean: {} }, "Auch anzeigen, wenn der Fernseher aus ist");
       })
     );
     this._addButton(so, "Wiedergabedienst hinzufügen", () => this._add("sources", { name: "" }));
+
+    const au = this._section(
+      ed,
+      "Soundbar / Audio",
+      "mdi:speaker",
+      undefined,
+      "Ist der Fernseher aus, steuern Lautstärke, Stumm, Play/Pause und Spulen dieses Gerät – zum Beispiel die Soundbar oder Spotify auf der Soundbar. Läuft der Fernseher, geht alles wie gewohnt an ihn."
+    );
+    this._field(au, ["audio", "entity"], { entity: { domain: "media_player" } }, "Player");
+    const r5 = document.createElement("div");
+    r5.className = "row2";
+    au.appendChild(r5);
+    this._field(r5, ["audio", "name"], { text: {} }, "Name");
+    this._field(r5, ["audio", "volume_step"], { number: { min: 1, max: 20, step: 1, mode: "box", unit_of_measurement: "%" } }, "Lautstärke-Schritt");
+    this._field(au, ["audio", "match_source"], { text: {} }, "Nur aktiv bei Quelle (z. B. Spotify-Connect-Gerät)");
 
     const fx = this._section(ed, "Feinheiten", "mdi:tune-variant");
     this._field(fx, ["speed_entity"], TRC_SPEED_SELECTOR, "Tempo-Entität für alle Dienste (optional)");

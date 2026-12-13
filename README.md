@@ -13,6 +13,7 @@ Eine Fernbedienung für Home Assistant, gemacht fürs Handy: Steuerkreuz oder To
 - **App-Schnellstart** – ist der Fernseher aus, wird er eingeschaltet und die App danach gestartet
 - **Jetzt läuft** aus beliebig vielen Wiedergabediensten (z. B. YouTube, Jellyfin, Spotify): Cover, Titel, Fortschritt, Springen per Schieberegler, ±10 s, Play/Pause
 - **2× Tempo**, solange du das Bild, die ⏩-Taste oder das Touchpad gedrückt hältst, dazu ein Tempo-Knopf zum Durchschalten (1× → 1,25× → 1,5× → 2×)
+- **Soundbar ohne Fernseher**: Ist der Fernseher aus, steuern Lautstärke, Stumm, Play/Pause und Spulen ein Audiogerät, z. B. die Soundbar oder Spotify auf der Soundbar
 - **Ein/Aus**, auf Wunsch per Wake-on-LAN
 - **Tastenbelegungen** für Samsung, Android TV/Google TV, Apple TV und Roku
 - **Visueller Editor**: Entitäten, Apps und Wiedergabedienste per Klick einrichten
@@ -41,6 +42,7 @@ Dashboard bearbeiten → **Karte hinzufügen** → **TV Remote Card**. Im Editor
 | **Fernseher** | Mediaplayer des Fernsehers, optional die Fernbedienungs-Entität (`remote.*`), Tastenbelegung, MAC-Adresse für Wake-on-LAN |
 | **Apps** | Kacheln für den Schnellstart: Name, App-ID, Symbol, Farbe |
 | **Wiedergabedienste** | Woher „Jetzt läuft“ kommt – pro Dienst ein fester Player oder eine Integration, optional mit Tempo-Entität |
+| **Soundbar / Audio** | Gerät, das Lautstärke und Wiedergabe übernimmt, solange der Fernseher aus ist |
 | **Feinheiten** | Spulschritt, Dauer des langen OK, Wischweg, Tempo-Entität für alle Dienste |
 
 Die Karte passt am besten in eine Abschnittsansicht mit voller Breite.
@@ -58,8 +60,29 @@ Jeder Dienst liefert Titel, Bild und Position für „Jetzt läuft“. Die Reihe
 | `match_source` | nur wenn das Attribut `source` so heißt (z. B. das Spotify-Connect-Gerät) |
 | `app` | zugehörige App aus der App-Liste – pausierte Wiedergabe wird ausgeblendet, sobald eine andere App läuft |
 | `speed_entity` | `select`, `input_select`, `number` oder `input_number` fürs Tempo. Leer = automatisch eine Tempo-Auswahl am selben Gerät |
+| `when_off` | auch anzeigen, wenn der Fernseher aus ist (z. B. Musik über die Soundbar) |
 
 **2× per Halten** funktioniert, sobald ein Dienst eine Tempo-Entität hat. Die Integration [YouTube on TV](https://github.com/jorgediez/ha-youtube-on-tv) bringt eine mit und wird automatisch erkannt – das klappt auch mit TizenTube.
+
+### Soundbar / Audio ohne Fernseher
+
+Läuft der Fernseher, geht alles an ihn – die Soundbar hört dann ohnehin über HDMI mit. Ist er aus und das Audiogerät aktiv, übernimmt es die untere Tastenreihe: Lautstärke, Stumm, Play/Pause und Spulen. „Jetzt läuft“ zeigt dann, was darauf spielt.
+
+| Option | Bedeutung |
+| --- | --- |
+| `entity` | `media_player` des Audiogeräts, z. B. die Soundbar oder Spotify |
+| `name` | Anzeigename (Standard: Audio) |
+| `match_source` | nur aktiv, wenn das Attribut `source` so heißt – praktisch für Spotify, das nur zählen soll, wenn es auf der Soundbar läuft |
+| `volume_step` | Lautstärke-Schritt in Prozent (Standard: 2) |
+
+Kann das Gerät nicht stumm schalten (wie Spotify), setzt die Karte die Lautstärke auf 0 und danach wieder auf den vorherigen Wert.
+
+```yaml
+audio:
+  entity: media_player.spotify
+  name: Soundbar
+  match_source: "[AV] Samsung Soundbar Q800T"
+```
 
 ### Beispiel (YAML)
 
@@ -111,6 +134,7 @@ grid_options:
 | `speed_entity` | – | Tempo-Entität für alle Dienste ohne eigene |
 | `apps` | – | Liste mit `name`, `app_id`, `icon`, `color`; optional `type` (Standard `app`) oder `source` (startet per Quellenwahl) |
 | `sources` | – | Wiedergabedienste, siehe oben |
+| `audio` | – | Audiogerät für die Zeit, in der der Fernseher aus ist, siehe oben |
 
 ### Tastenbelegungen
 
