@@ -1,0 +1,32 @@
+# Legt automatisch ein Release an, sobald sich TRC_VERSION in tv-remote-card.js ändert.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths: [tv-remote-card.js]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Version auslesen
+        id: v
+        run: |
+          v=$(grep -oP 'TRC_VERSION = "\K[0-9.]+' tv-remote-card.js)
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - name: Release anlegen, falls neu
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.v.outputs.version }}
+        run: |
+          if gh release view "v$V" >/dev/null 2>&1; then
+            echo "v$V gibt es schon"
+          else
+            gh release create "v$V" tv-remote-card.js --title "$V" --generate-notes
+          fi
